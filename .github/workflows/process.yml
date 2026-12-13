@@ -1,0 +1,68 @@
+name: Process video
+
+on:
+  push:
+    paths: ['inbox/**']
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: "Direct link to a raw video (optional - otherwise everything in inbox/ is processed)"
+        required: false
+      noise:
+        description: "Noise reduction: light / medium / strong"
+        default: medium
+      broll_ratio:
+        description: "Share of video covered by visuals (0 = none, 0.4 = default)"
+        default: "0.4"
+      whisper:
+        description: "Whisper model: tiny / base / small / medium"
+        default: small
+
+permissions:
+  contents: write
+
+jobs:
+  process:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install FFmpeg + fonts
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-inter fonts-dejavu-core
+      - run: pip install -r requirements.txt
+      - name: Cache Whisper models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-${{ inputs.whisper || 'small' }}
+      - name: Fetch video from URL
+        if: ${{ inputs.video_url != '' }}
+        run: mkdir -p inbox && curl -L --fail -o inbox/from_url.mp4 "${{ inputs.video_url }}"
+      - name: Process every video in inbox/
+        run: |
+          shopt -s nullglob nocaseglob
+          files=(inbox/*.mp4 inbox/*.mov inbox/*.mkv inbox/*.webm inbox/*.m4v)
+          [ ${#files[@]} -gt 0 ] || { echo "No videos in inbox/"; exit 1; }
+          for f in "${files[@]}"; do
+            python -m studio.run "$f" --noise "${{ inputs.noise || 'medium' }}" \
+              --broll-ratio "${{ inputs.broll_ratio || '0.4' }}" --whisper "${{ inputs.whisper || 'small' }}"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finished-videos
+          path: |
+            output/*.mp4
+            work/*/plan.json
+            work/*/transcript.json
+      - name: Publish as a Release (stable download link)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "video-${{ github.run_number }}" output/*.mp4 --title "Edited video #${{ github.run_number }}" --notes "Made by Podcast Video Studio"
