@@ -1,6 +1,6 @@
 """Free visuals. Order: Pexels video/photo (free key, optional) -> Pollinations AI image (no key)
 -> generated title card (always works)."""
-import os, time, urllib.parse, requests
+import os, time, urllib.parse, zlib, requests
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 
@@ -33,7 +33,7 @@ def pollinations(m, path, W, H):
     url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(m["prompt"])
     for attempt in range(3):
         try:
-            _get(url, path + ".jpg", params={"width": W, "height": H, "nologo": "true", "seed": abs(hash(m["prompt"])) % 99999})
+            _get(url, path + ".jpg", params={"width": W, "height": H, "nologo": "true", "seed": zlib.crc32(m["prompt"].encode()) % 99999})
             Image.open(path + ".jpg").verify()
             return path + ".jpg", "image"
         except Exception:
@@ -56,7 +56,9 @@ def card(m, path, W, H):
     return path + ".jpg", "image"
 
 
-def fetch(m, path, W, H, providers=("pexels", "pollinations", "card")):
+def fetch(m, path, W, H, providers=("pexels", "pollinations")):
+    """Returns (file, kind) or None if no provider worked (the moment is then simply skipped).
+    Add "card" to providers to fall back to a plain text card instead."""
     fns = {"pexels": pexels, "pollinations": pollinations, "card": card}
     for p in providers:
         try:
@@ -65,4 +67,4 @@ def fetch(m, path, W, H, providers=("pexels", "pollinations", "card")):
                 return r
         except Exception as e:
             print(f"  {p} failed: {e}")
-    return card(m, path, W, H)
+    return None

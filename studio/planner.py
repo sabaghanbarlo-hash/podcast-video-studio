@@ -1,6 +1,6 @@
 """Finds the moments that need a visual. Uses a free LLM (Gemini or Groq free tier) when a key is
 set; otherwise a keyword heuristic so the pipeline always works with zero keys."""
-import json, os, re, requests
+import json, os, re, time, requests
 
 STOP = set("""the a an and or but if so to of in on at for with from by is are was were be been it this that these those
 i you he she we they my your our their me him her them as not no yes do does did have has had will would can could just very
@@ -55,17 +55,16 @@ def _keywords(text, k=3):
     return sorted(set(ws), key=lambda w: -len(w))[:k]
 
 
-def _heuristic(words, duration, n, lo, hi, min_start):
+def _heuristic(sents, n, lo, hi, min_start):
     cands = []
-    for s in sentences(words):
+    for s in sents:
         kws = _keywords(s["text"])
-        if s["end"] - s["start"] >= lo and s["start"] >= min_start and kws:
+        if s["end"] - s["start"] >= 1.0 and s["start"] >= min_start and kws:
             cands.append((len(kws) + len(s["text"]) / 80, s, kws))
     out = []
     for _, s, kws in sorted(cands, key=lambda c: -c[0])[:n]:
         q = " ".join(kws)
-        out.append({"start": s["start"], "end": min(s["end"], s["start"] + hi), "kind": "image",
-                    "query": q, "prompt": q})
+        out.append({"start": s["start"], "end": min(s["end"], s["start"] + hi), "kind": "image", "query": q, "prompt": q})
     return out
 
 
@@ -97,18 +96,31 @@ def _normalize(ms, words, duration, lo, hi, min_start, max_cover):
     return out
 
 
-def plan_broll(words, duration, ratio=0.4, lo=1.8, hi=4.5, min_start=1.8):
-    n = max(1, int(duration * ratio / ((lo + hi) / 2)) + 1)
-    ms = None
-    if os.getenv("GEMINI_API_KEY") or os.getenv("GROQ_API_KEY"):
-        try:
-            tr = "\n".join(f'[{s["start"]:.1f}-{s["end"]:.1f}] {s["text"]}' for s in sentences(words))
-            raw = _llm(PROMPT.format(n=n, lo=lo, hi=hi, min_start=min_start, transcript=tr))
-            raw = re.sub(r"^```(?:json)?|```$", "", raw.strip()).strip()
-            data = json.loads(raw)
-            ms = data["moments"] if isinstance(data, dict) else data
-        except Exception as e:  # never fail the whole run because the free LLM hiccuped
-            print("LLM planning failed, using heuristic:", e)
-    if not ms:
-        ms = _heuristic(words, duration, n, lo, hi, min_start)
-    return _normalize(ms, words, duration, lo, hi, min_start, duration * ratio * 1.15)
+def plan_broll(words, duration, ratio=0.4, lo=1.8, hi=4.5, min_start=1.8, max_n=150, window=480):
+    """Plans in ~8-minute windows so hour-long videos fit a free LLM's limits."""
+    sents = sentences(words)
+    use_llm = bool(os.getenv("GEMINI_API_KEY") or os.getenv("GROQ_API_KEY"))
+    ms, t0 = [], 0.0
+    while t0 < duration:
+        t1 = min(t0 + window, duration)
+        part = [s for s in sents if t0 <= s["start"] < t1]
+        n = max(1, round((t1 - t0) * ratio / ((lo + hi) / 2)))
+        ms_start = max(min_start, t0)
+        got = None
+        if use_llm and part:
+            try:
+                tr = "\n".join(f'[{s["start"]:.1f}-{s["end"]:.1f}] {s["text"]}' for s in part)
+                raw = _llm(PROMPT.format(n=n, lo=lo, hi=hi, min_start=ms_start, transcript=tr))
+                raw = re.sub(r"^```(?:json)?|```$", "", raw.strip()).strip()
+                data = json.loads(raw)
+                got = data["moments"] if isinstance(data, dict) else data
+                time.sleep(1.5)  # stay inside free-tier rate limits
+            except Exception as e:  # never fail the whole run because the free LLM hiccuped
+                print("LLM planning failed for this window, using heuristic:", e)
+        ms += got or _heuristic(part, n, lo, hi, ms_start)
+        t0 = t1
+    out = _normalize(ms, words, duration, lo, hi, min_start, duration * ratio * 1.15)
+    if len(out) > max_n:
+        step = len(out) / max_n
+        out = [out[int(i * step)] for i in range(max_n)]
+    return out

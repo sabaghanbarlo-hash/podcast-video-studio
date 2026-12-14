@@ -19,8 +19,12 @@ def phrases(words, max_words=6, gap=0.6):
     return out
 
 
-def build_ass(words, W, H, font="Inter", y_ratio=0.62, case="lower", scale=1.0):
-    big, small = round(H * 0.034 * scale), round(H * 0.021 * scale)
+def build_ass(words, W, H, font="Inter", y_ratio=None, case="lower", scale=1.0, offset=0.0, clip=None):
+    """offset/clip let the renderer build captions for one chunk of a long video (times become chunk-relative)."""
+    land = W > H  # long-form / landscape: bigger type in the lower third
+    big, small = round(H * (0.052 if land else 0.034) * scale), round(H * (0.030 if land else 0.021) * scale)
+    if y_ratio is None:
+        y_ratio = 0.88 if land else 0.62
 
     def disp(w):
         t = re.sub(r"[^\w'’\-%$]+$", "", w["w"]).strip()
@@ -32,8 +36,8 @@ def build_ass(words, W, H, font="Inter", y_ratio=0.62, case="lower", scale=1.0):
             "Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n"
             f"Style: Main,{font},{big},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,0,0,2,40,40,40,1\n\n"
             "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")
-    rows, flat = [], words
-    nxt_start = {id(w): (flat[i + 1]["start"] if i + 1 < len(flat) else 1e9) for i, w in enumerate(flat)}
+    rows = []
+    nxt_start = {id(w): (words[i + 1]["start"] if i + 1 < len(words) else 1e9) for i, w in enumerate(words)}
     shadow = r"\bord2\3c&H000000&\3a&HA0&\shad2\4a&H80&\blur1.5"
     pos = rf"{{\an2\pos({W // 2},{round(H * y_ratio)})}}"
     for ch in phrases(words):
@@ -41,6 +45,11 @@ def build_ass(words, W, H, font="Inter", y_ratio=0.62, case="lower", scale=1.0):
             start = w["start"]
             end = ch[i + 1]["start"] if i + 1 < len(ch) else w["end"] + 0.35
             end = max(min(end, nxt_start[id(w)]), start + 0.08)
+            start, end = start - offset, end - offset
+            if clip is not None:
+                end = min(end, clip)
+            if end <= start:
+                continue
             prev = " ".join(disp(x) for x in ch[:i])
             txt = pos
             if prev:
