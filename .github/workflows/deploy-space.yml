@@ -1,9 +1,8 @@
-name: Deploy website (Hugging Face Space)
+name: Deploy website to Hugging Face (optional, needs HF PRO)
 
+# Hugging Face now requires a PRO subscription to host Gradio apps on free hardware.
+# Kept as a manual-only option for anyone who has PRO. Free options: Colab or Codespaces (see README).
 on:
-  push:
-    branches: [main]
-    paths: ['studio/**', 'app.py', 'space/**', '.github/workflows/deploy-space.yml']
   workflow_dispatch:
 
 jobs:
@@ -13,21 +12,10 @@ jobs:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check for HF_TOKEN
-        id: tok
-        run: |
-          if [ -z "$HF_TOKEN" ]; then
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Add a repo secret named HF_TOKEN (a Hugging Face write token) to publish the website. See README."
-          else
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-python@v5
-        if: steps.tok.outputs.present == 'true'
         with:
           python-version: "3.11"
       - name: Publish the Space
-        if: steps.tok.outputs.present == 'true'
         run: |
           pip install -q huggingface_hub
           mkdir stage && cp -r studio app.py stage/ && cp space/* stage/
@@ -38,7 +26,5 @@ jobs:
           repo = api.whoami()["name"] + "/podcast-video-studio"
           api.create_repo(repo, repo_type="space", space_sdk="gradio", private=True, exist_ok=True)
           api.upload_folder(folder_path="stage", repo_id=repo, repo_type="space", ignore_patterns=["__pycache__", "*.pyc"])
-          url = "https://huggingface.co/spaces/" + repo
-          print("LIVE:", url)
-          open(os.environ["GITHUB_STEP_SUMMARY"], "a").write("## Your website: " + url + "\n")
+          print("LIVE: https://huggingface.co/spaces/" + repo)
           PY

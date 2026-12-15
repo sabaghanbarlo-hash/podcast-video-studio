@@ -1,0 +1,11 @@
+{
+  "name": "Podcast Video Studio",
+  "image": "mcr.microsoft.com/devcontainers/python:3.11",
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y ffmpeg fonts-inter fonts-dejavu-core && pip install -r requirements.txt gradio",
+  "postAttachCommand": "nohup python app.py > app.log 2>&1 &",
+  "forwardPorts": [7860],
+  "portsAttributes": {
+    "7860": { "label": "Podcast Video Studio", "onAutoForward": "openBrowser" }
+  },
+  "hostRequirements": { "cpus": 4 }
+}
