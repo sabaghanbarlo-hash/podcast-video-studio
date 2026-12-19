@@ -1,4 +1,9 @@
-name: Process video
+name: Edit my video
+
+# HOW TO USE
+#  A) Small video (under 25 MB): upload it into the inbox folder on GitHub.
+#  B) Any size: put it on Google Drive (share: anyone with the link), then Actions > Edit my video > Run workflow > paste the link.
+# The finished video appears under Releases (right side of the repo page).
 
 on:
   push:
@@ -6,13 +11,13 @@ on:
   workflow_dispatch:
     inputs:
       video_url:
-        description: "Direct link to a raw video (optional - otherwise everything in inbox/ is processed)"
+        description: "Link to your raw video: Google Drive (anyone with the link), Dropbox or a direct link. Leave empty to use files in the inbox folder."
         required: false
       noise:
-        description: "Noise reduction: light / medium / strong"
+        description: "Noise removal: light / medium / strong"
         default: medium
       broll_ratio:
-        description: "Share of video covered by visuals (blank = automatic, 0 = none)"
+        description: "How much image/video cut-in (blank = automatic, 0 = none, 0.3 = lots)"
         required: false
       whisper:
         description: "Speech model: auto / tiny / base / small / medium"
@@ -21,49 +26,85 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: edit-video
+  cancel-in-progress: false
+
 jobs:
-  process:
+  edit:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 360
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
       BROLL: ${{ inputs.broll_ratio }}
+      NOISE: ${{ inputs.noise }}
+      WHISPER: ${{ inputs.whisper }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
-      - name: Install FFmpeg + fonts
+      - run: pip install -r requirements.txt gdown
+      - name: Download the video from your link
+        if: ${{ inputs.video_url != '' }}
+        env:
+          URL: ${{ inputs.video_url }}
+        run: |
+          mkdir -p inbox
+          if [[ "$URL" == *drive.google.com* ]]; then
+            gdown --fuzzy "$URL" -O inbox/from_link.mp4
+          else
+            URL="${URL/dl=0/dl=1}"
+            curl -L --fail -o inbox/from_link.mp4 "$URL"
+          fi
+      - name: Look for videos
+        id: find
+        run: |
+          shopt -s nullglob nocaseglob
+          files=(inbox/*.mp4 inbox/*.mov inbox/*.mkv inbox/*.webm inbox/*.m4v)
+          if [ ${#files[@]} -eq 0 ]; then echo "any=false" >> "$GITHUB_OUTPUT"; echo "No videos to edit."; else echo "any=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Install FFmpeg and fonts
+        if: steps.find.outputs.any == 'true'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-inter fonts-dejavu-core
-      - run: pip install -r requirements.txt
-      - name: Cache Whisper models
+      - name: Cache speech model
+        if: steps.find.outputs.any == 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
           key: whisper-v1
-      - name: Fetch video from URL
-        if: ${{ inputs.video_url != '' }}
-        run: mkdir -p inbox && curl -L --fail -o inbox/from_url.mp4 "${{ inputs.video_url }}"
-      - name: Process every video in inbox/
+      - name: Edit the video(s)
+        if: steps.find.outputs.any == 'true'
         run: |
           shopt -s nullglob nocaseglob
           files=(inbox/*.mp4 inbox/*.mov inbox/*.mkv inbox/*.webm inbox/*.m4v)
-          [ ${#files[@]} -gt 0 ] || { echo "No videos in inbox/"; exit 1; }
           for f in "${files[@]}"; do
-            python -m studio.run "$f" --noise "${{ inputs.noise || 'medium' }}" \
-              ${BROLL:+--broll-ratio "$BROLL"} --whisper "${{ inputs.whisper || 'auto' }}"
+            python -m studio.run "$f" --noise "${NOISE:-medium}" ${BROLL:+--broll-ratio "$BROLL"} --whisper "${WHISPER:-auto}"
           done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: finished-videos
-          path: |
-            output/*.mp4
-            work/*/plan.json
-            work/*/transcript.json
-      - name: Publish as a Release (stable download link)
+      - name: Publish the finished video (Releases)
+        if: steps.find.outputs.any == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "video-${{ github.run_number }}" output/*.mp4 --title "Edited video #${{ github.run_number }}" --notes "Made by Podcast Video Studio"
+        run: |
+          TAG="video-${{ github.run_number }}"
+          gh release create "$TAG" output/*.mp4 --title "Edited video #${{ github.run_number }}" --notes "Finished video. Made by Podcast Video Studio."
+          echo "## Your finished video is ready" >> "$GITHUB_STEP_SUMMARY"
+          echo "${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the transcript and visuals plan (small files)
+        if: steps.find.outputs.any == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: transcript-and-plan
+          path: |
+            work/*/plan.json
+            work/*/transcript.json
+      - name: Clear the processed video from the inbox
+        if: steps.find.outputs.any == 'true'
+        run: |
+          git config user.name "video-studio-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git rm -q --ignore-unmatch inbox/*.mp4 inbox/*.MP4 inbox/*.mov inbox/*.MOV inbox/*.mkv inbox/*.webm inbox/*.m4v || true
+          if ! git diff --cached --quiet; then git commit -q -m "Clear processed videos from inbox" && git pull --rebase -q && git push -q; fi
