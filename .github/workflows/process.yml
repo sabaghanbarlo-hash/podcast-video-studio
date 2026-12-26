@@ -55,11 +55,14 @@ jobs:
         run: |
           mkdir -p inbox
           if [[ "$URL" == *drive.google.com* ]]; then
-            gdown --fuzzy "$URL" -O inbox/from_link.mp4
+            ID=$(echo "$URL" | sed -E 's#.*/d/([^/?]+).*#\1#; s#.*[?&]id=([^&]+).*#\1#')
+            echo "Google Drive file id: $ID"
+            gdown "$ID" -O inbox/from_link.mp4
           else
             URL="${URL/dl=0/dl=1}"
             curl -L --fail -o inbox/from_link.mp4 "$URL"
           fi
+          ls -lh inbox/from_link.mp4
       - name: Look for videos
         id: find
         run: |
