@@ -1,0 +1,48 @@
+name: Upload a finished video to YouTube
+
+# Use this to (re)upload a video that is already in Releases, as a PRIVATE video with title, description, hashtags, tags and timestamps.
+# release_tag: e.g. video-4    run_id: (optional) the number in the edit run's web address; gives better timestamps/title.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag of the finished video, e.g. video-4"
+        required: true
+      run_id:
+        description: "Optional: run id of the edit run (for its transcript)"
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.release_tag }}
+      RUN_ID: ${{ inputs.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests && sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Get the finished video
+        run: gh release download "$TAG" -p '*.mp4' -D dl
+      - name: Get the transcript (optional)
+        if: ${{ inputs.run_id != '' }}
+        continue-on-error: true
+        run: gh run download "$RUN_ID" -n transcript-and-plan -D dl_t
+      - name: Upload to YouTube (private)
+        run: |
+          T=$(find dl_t -name transcript.json 2>/dev/null | head -1)
+          for f in dl/*.mp4; do python -m studio.publish "$f" "$T"; done
