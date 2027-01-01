@@ -54,8 +54,8 @@ def assemble(src, clean_wav, items, words, out, W, H, dur, cap=None, fps=30, chu
     log = log or (lambda m, f=None: None)
     cap = cap or {}
     pts = split_points(dur, items, fps, chunk)
-    # long videos: slightly smaller files so an hour of 1080p stays under GitHub's 2 GB release-file limit
-    preset, crf = ("medium", 18) if dur <= 600 else ("veryfast", 24)
+    # best quality for normal videos; longer ones get gradually smaller files so an hour of 1080p stays under GitHub's 2 GB release-file limit
+    preset, crf = ("medium", 16) if dur <= 600 else (("veryfast", 19) if dur <= 1800 else ("veryfast", 23))
     parts = []
     for k, (t0, t1) in enumerate(zip(pts, pts[1:])):
         its = [it for it in items if it["start"] >= t0 - 1e-6 and it["end"] <= t1 + 1e-6]

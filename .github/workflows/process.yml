@@ -16,6 +16,9 @@ on:
       noise:
         description: "Noise removal: light / medium / strong"
         default: medium
+      enhance:
+        description: "Picture upgrade (cleaner and sharper picture, soft cozy background with warm lights): yes / no"
+        default: "yes"
       broll_ratio:
         description: "How much image/video cut-in (blank = automatic, 0 = none, 0.3 = lots)"
         required: false
@@ -44,13 +47,18 @@ jobs:
       BROLL: ${{ inputs.broll_ratio }}
       NOISE: ${{ inputs.noise }}
       WHISPER: ${{ inputs.whisper }}
+      NOENH: ${{ inputs.enhance == 'no' && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -r requirements.txt gdown
+      - name: Install Python packages
+        run: |
+          pip install -r requirements.txt gdown
+          pip uninstall -y opencv-contrib-python
+          pip install opencv-contrib-python-headless "numpy<2"
       - name: Download the video from your link
         if: ${{ inputs.video_url != '' }}
         env:
@@ -88,7 +96,7 @@ jobs:
           files=(inbox/*.mp4 inbox/*.mov inbox/*.mkv inbox/*.webm inbox/*.m4v)
           for f in "${files[@]}"; do
             name=$(basename "${f%.*}")
-            python -m studio.run "$f" --noise "${NOISE:-medium}" ${BROLL:+--broll-ratio "$BROLL"} --whisper "${WHISPER:-auto}"
+            python -m studio.run "$f" --noise "${NOISE:-medium}" ${BROLL:+--broll-ratio "$BROLL"} --whisper "${WHISPER:-auto}" ${NOENH:+--no-enhance}
             if [ -n "$YT_REFRESH_TOKEN" ]; then
               python -m studio.publish "output/${name}_edited.mp4" "work/${name}/transcript.json" || echo "::warning::YouTube upload failed. The finished video is still in Releases."
             fi
