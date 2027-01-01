@@ -5,7 +5,9 @@ from . import audio, transcribe as tr, planner, media, assemble
 
 DEFAULTS = dict(noise="medium", whisper="auto", lang=None, format="auto", font="Inter", case="lower",
                 caption_scale=1.0, broll=None, providers="pexels,pollinations", reuse=False,
-                max_broll=150, chunk=240, fetch_workers=3, size=None)
+                max_broll=150, chunk=240, fetch_workers=3, size=None,
+                enhance=True, blur_bg=True, cozy=True, blur_strength=1.0)
+MAX_ENHANCE_SECONDS = 4500  # picture upgrade is skipped on videos longer than 75 minutes (time limit of the free runner)
 
 
 def process(video, out, work=None, log=None, **opt):
@@ -55,13 +57,29 @@ def process(video, out, work=None, log=None, **opt):
     items = []
     with ThreadPoolExecutor(max_workers=o["fetch_workers"]) as ex:
         for n, (i, m, r) in enumerate(ex.map(one, enumerate(plan)), start=1):
-            log(f"Getting visuals {n}/{len(plan)}", 0.55 + 0.15 * n / max(len(plan), 1))
+            log(f"Getting visuals {n}/{len(plan)}", 0.55 + 0.10 * n / max(len(plan), 1))
             if r:
                 items.append({**m, "file": os.path.relpath(r[0], work), "kind": r[1]})
     items.sort(key=lambda m: m["start"])
 
+    # picture upgrade: clean + sharper picture, soft background, cozy warm lights (never stops the edit if it fails)
+    src = video
+    if o["enhance"] and dur <= MAX_ENHANCE_SECONDS:
+        enh = f"{work}/enhanced.mp4"
+        try:
+            from . import enhance
+            if not (o["reuse"] and os.path.exists(enh)):
+                log("Improving the picture (cleaner, sharper, soft cozy background)…", 0.66)
+                enhance.enhance(video, enh, W, H, dur=dur, blur=o["blur_bg"], cozy=o["cozy"], strength=o["blur_strength"],
+                                crf=16 if dur <= 600 else 20, log=lambda m, f=None: log(m, 0.66 + 0.24 * (f or 0)))
+            src = enh
+        except Exception as e:
+            log(f"Picture upgrade skipped ({str(e)[:120]}); using the original picture.", None)
+    elif o["enhance"]:
+        log("Video is over 75 minutes: skipping the picture upgrade so it finishes in time.", None)
+
     cap = dict(font=o["font"], case=o["case"], scale=o["caption_scale"])
-    assemble.assemble(video, clean, items, words, out, W, H, dur, cap, chunk=o["chunk"], workdir=work,
-                      log=lambda m, f=None: log(m, 0.70 + 0.30 * (f or 0)))
+    assemble.assemble(src, clean, items, words, out, W, H, dur, cap, chunk=o["chunk"], workdir=work,
+                      log=lambda m, f=None: log(m, 0.90 + 0.10 * (f or 0)))
     log(f"Done: {len(items)} visuals added", 1.0)
     return out

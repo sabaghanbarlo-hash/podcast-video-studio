@@ -19,11 +19,16 @@ def main():
     ap.add_argument("--max-broll", type=int, default=150)
     ap.add_argument("--providers", default="pexels,pollinations", help="add ',card' for a text-card fallback")
     ap.add_argument("--reuse", action="store_true", help="reuse transcript.json / plan.json (edit them, then re-render)")
+    ap.add_argument("--no-enhance", action="store_true", help="skip the picture upgrade (denoise, sharpen, background blur, cozy lights)")
+    ap.add_argument("--no-blur", action="store_true", help="keep the background sharp (no blur, no lights)")
+    ap.add_argument("--no-cozy", action="store_true", help="no warm colours / lights")
+    ap.add_argument("--blur-strength", type=float, default=1.0, help="1 = default, 0.5 = gentler, 1.5 = stronger")
     a = ap.parse_args()
     name = os.path.splitext(os.path.basename(a.video))[0]
     pipeline.process(a.video, a.out or f"output/{name}_edited.mp4", format=a.format, noise=a.noise, whisper=a.whisper,
                      lang=a.lang, size=a.size, font=a.font, case=a.case, caption_scale=a.caption_scale, broll=a.broll_ratio,
-                     max_broll=a.max_broll, providers=a.providers, reuse=a.reuse)
+                     max_broll=a.max_broll, providers=a.providers, reuse=a.reuse, enhance=not a.no_enhance,
+                     blur_bg=not a.no_blur, cozy=not a.no_cozy, blur_strength=a.blur_strength)
 
 
 if __name__ == "__main__":
