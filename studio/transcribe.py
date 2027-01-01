@@ -1,12 +1,19 @@
 """Free local transcription with word-level timestamps (faster-whisper). Uses a GPU when one works,
-and falls back to CPU automatically (set WHISPER_DEVICE=cpu to force it)."""
-import os
+and falls back to CPU automatically (set WHISPER_DEVICE=cpu to force it).
+The audio is decoded with FFmpeg and handed over as an array, so a broken PyAV release cannot stop it."""
+import os, subprocess
+import numpy as np
+
+
+def _load(wav):
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", wav, "-f", "f32le", "-ac", "1", "-ar", "16000", "-"])
+    return np.frombuffer(raw, np.float32)
 
 
 def _run(model, device, compute, wav, lang):
     from faster_whisper import WhisperModel
     m = WhisperModel(model, device=device, compute_type=compute)
-    segs, info = m.transcribe(wav, language=lang, word_timestamps=True, vad_filter=True, beam_size=5)
+    segs, info = m.transcribe(_load(wav), language=lang, word_timestamps=True, vad_filter=True, beam_size=5)
     words = []
     for s in segs:
         for w in (s.words or []):
